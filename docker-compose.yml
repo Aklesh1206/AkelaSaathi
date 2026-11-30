@@ -1,0 +1,29 @@
+services:
+  akelasaathi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: akelasaathi-prototype
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - HOST=0.0.0.0
+      - DB_PATH=/app/data/akelasaathi.db
+      - DEFAULT_TIMEZONE=Asia/Kolkata
+      - DIGEST_HOUR_LOCAL=20
+      - PUBLIC_BASE_URL=http://localhost:3000
+      # Optional keys: pass from host shell if available; app starts cleanly without them
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
+      - TWILIO_PHONE_NUMBER=${TWILIO_PHONE_NUMBER:-}
+      - WHATSAPP_TOKEN=${WHATSAPP_TOKEN:-}
+      - WHATSAPP_PHONE_ID=${WHATSAPP_PHONE_ID:-}
+      - WHATSAPP_VERIFY_TOKEN=${WHATSAPP_VERIFY_TOKEN:-}
+    volumes:
+      - akelasaathi_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  akelasaathi_data:
