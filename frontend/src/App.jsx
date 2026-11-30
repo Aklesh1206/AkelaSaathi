@@ -1117,34 +1117,24 @@ export default function App() {
                             setExtractingOcr(true);
                             setOcrEngineLabel('');
                             try {
-                              const ocrRes = await api('/api/strip/ocr', {
-                                method: 'POST',
-                                body: JSON.stringify({ imageBase64: b64 }),
-                              });
-                              const qBlur = ocrRes.imageQuality?.blurScore ?? 180;
-                              const qGlare = ocrRes.imageQuality?.glareFraction ?? 0.02;
-                              setBlurScore(qBlur);
-                              setGlareFraction(qGlare);
-                              const extText = ocrRes.extractedText || '';
-                              setStripText(extText);
-                              setOcrEngineLabel(
-                                ocrRes.engine === 'gemini_vision_ocr'
-                                  ? 'Gemini Vision OCR'
-                                  : 'RapidOCR Offline'
-                              );
                               const verRes = await api('/api/strip/verify', {
                                 method: 'POST',
                                 body: JSON.stringify({
                                   parentId: selectedParentId,
-                                  ocrText: extText,
-                                  blurScore: Number(qBlur),
-                                  glareFraction: Number(qGlare),
+                                  ocrText: '',
                                   imageBase64: b64,
                                 }),
                               });
-                              if (verRes.extractedText && !extText) {
-                                setStripText(verRes.extractedText);
+                              if (verRes.imageQuality) {
+                                setBlurScore(verRes.imageQuality.blurScore);
+                                setGlareFraction(verRes.imageQuality.glareFraction);
                               }
+                              setStripText(verRes.extractedText || '');
+                              setOcrEngineLabel(
+                                verRes.ocrEngine === 'gemini_vision_ocr'
+                                  ? 'Gemini Vision OCR'
+                                  : 'RapidOCR Offline'
+                              );
                               setStripResult(verRes);
                               speakText(verRes.spokenMessage, verRes.speechText);
                               await refreshState();
