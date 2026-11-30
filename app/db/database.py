@@ -262,6 +262,16 @@ def init_database(db_path: str) -> sqlite3.Connection:
             last_used_at TEXT,
             revoked INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS conversation_turns (
+            turn_id TEXT PRIMARY KEY,
+            parent_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            topic TEXT NOT NULL DEFAULT '',
+            ts TEXT NOT NULL,
+            FOREIGN KEY (parent_id) REFERENCES parents(parent_id)
+        );
         """
     )
     _migrate_schema(conn)
@@ -318,6 +328,7 @@ def _date_days_ago(days_ago: int) -> str:
 
 def reset_and_reseed_database(conn: sqlite3.Connection) -> None:
     tables = (
+        "conversation_turns",
         "escalations",
         "digests",
         "events",

@@ -135,6 +135,8 @@ class DemoLoginRequest(BaseModel):
 
 class ServiceKeysUpdateRequest(BaseModel):
     SARVAM_API_KEY: str | None = None
+    GROQ_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = None
     TWILIO_ACCOUNT_SID: str | None = None
     TWILIO_AUTH_TOKEN: str | None = None
     TWILIO_PHONE_NUMBER: str | None = None

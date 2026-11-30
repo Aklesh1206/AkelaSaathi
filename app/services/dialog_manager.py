@@ -146,41 +146,280 @@ def _adapt_hindi_for_parent(text: str, gender: str, salutation: str) -> str:
     return out
 
 
+def _load_recent_turns(db: sqlite3.Connection, parent_id: str, limit: int = 8) -> list[dict[str, str]]:
+    rows = db.execute(
+        "SELECT role, content, topic FROM conversation_turns WHERE parent_id = ? ORDER BY rowid DESC LIMIT ?",
+        (parent_id, limit),
+    ).fetchall()
+    return [{"role": r["role"], "content": r["content"], "topic": r["topic"]} for r in reversed(rows)]
+
+
+def _save_turn_pair(
+    db: sqlite3.Connection,
+    parent_id: str,
+    user_text: str,
+    assistant_text: str,
+    topic: str,
+) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    db.executemany(
+        "INSERT INTO conversation_turns (turn_id, parent_id, role, content, topic, ts) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (f"trn_{uuid.uuid4().hex[:10]}", parent_id, "user", user_text, topic, now),
+            (f"trn_{uuid.uuid4().hex[:10]}", parent_id, "assistant", assistant_text, topic, now),
+        ],
+    )
+    db.commit()
+
+
+def _extract_focus_item(text: str) -> str | None:
+    stop = {
+        "aaj", "maine", "mera", "meri", "mere", "haan", "nahi", "nahin", "thoda", "thodi",
+        "bahut", "karna", "raha", "rahi", "rahe", "hoon", "hain", "gaya", "gayi", "gaye",
+        "wala", "wali", "wale", "baat", "theek", "accha", "acha", "achha", "kuch", "aur",
+        "bhi", "toh", "liye", "saath", "mein", "par", "se", "ko", "ki", "ka", "ke", "tha", "thi",
+        "khaya", "khayi", "piya", "kiya", "liya", "diya", "lagaya", "lagayi", "bana", "bani", "banaya",
+    }
+    words = [w for w in re.findall(r"[A-Za-z]+", text) if len(w) > 3 and w.lower() not in stop]
+    return words[-1] if words else None
+
+
 def _build_local_hinglish_reply(
     parent_id: str,
     text: str,
     *,
     parent_gender: str = "female",
     parent_salutation: str = "Maa",
+    history: list[dict[str, str]] | None = None,
+    child_name: str = "Beta",
 ) -> tuple[str, str, str]:
     """
-    Context-aware local Hinglish responder when SARVAM_API_KEY is not set.
-    Returns (reply_text, affect_mode, matched_topic).
+    Stateful, multi-turn local Hinglish engine used when no LLM API key is configured.
+    Tracks recent turns and follows up naturally on what the elder just said.
     """
+    history = history or []
+    lower = text.lower().strip()
+    prev_bot = next((h for h in reversed(history) if h["role"] == "assistant"), None)
+    prev_user = next((h for h in reversed(history) if h["role"] == "user"), None)
+    prev_topic = (prev_bot or {}).get("topic", "")
+    prev_bot_lower = ((prev_bot or {}).get("content", "") or "").lower()
+
+    # 1. Direct questions about AkelaSaathi itself / light entertainment
+    if re.search(r"\b(tum\s+kaun|kaun\s+ho|tumhara\s+naam|who\s+are\s+you|kaise\s+ho|aap\s+kaise|kaisa\s+hai\s+tu)\b", lower):
+        reply = (
+            f"Main bilkul theek hoon {parent_salutation}, aapki awaaz sunkar din aur accha ho gaya! "
+            "Main aapka AkelaSaathi hoon — jab chahein baat kar sakte hain. Abhi aap aaram kar rahe the kya?"
+            if parent_gender == "male"
+            else f"Main bilkul theek hoon {parent_salutation}, aapki awaaz sunkar din aur accha ho gaya! "
+            "Main aapka AkelaSaathi hoon — jab chahein baat kar sakti hain. Abhi aap aaram kar rahi thi kya?"
+        )
+        return reply, "calm", "companion_intro"
+
+    if re.search(r"\b(kahani|joke|hasao|chutkula|bhajan|gaana|sunao)\b", lower):
+        choices = [
+            f"Bilkul {parent_salutation}! Purani kahawat hai ki subah ki ek muskaan aur adrak wali chai aadhi thakan door kar deti hai — aapko kaunsi purani film ke gaane sabse pasand hain?",
+            f"Zaroor {parent_salutation}! Aajkal har ghar mein phone aa gaye, par saamne baithkar chai peene wali baat hi alag hoti hai — bachpan ka kaunsi pasandida mithai yaad aati hai?",
+        ]
+        return _adapt_hindi_for_parent(_pick_non_repeating(parent_id, choices), parent_gender, parent_salutation), "calm", "story_music"
+
+    # 2. Follow-up handling anchored to AkelaSaathi's previous question
+    is_short_reply = len(lower.split()) <= 8
+    is_yes = bool(re.search(r"\b(haan|ha|yes|bilkul|zaroor|ji|pi\s*li|kha\s*liya|kha\s*li|kiya|kar\s*do|bhej\s*do|theek)\b", lower))
+    is_no = bool(re.search(r"\b(nahi|nahin|na|nope|abhi\s*nahi|rehne\s*do|mat\s*bhejo)\b", lower))
+
+    if prev_bot and is_short_reply:
+        if ("sandesh" in prev_bot_lower or "bata dun" in prev_bot_lower or "video call" in prev_bot_lower) and (is_yes or is_no):
+            if is_yes:
+                return (
+                    _adapt_hindi_for_parent(
+                        f"Ji bilkul {parent_salutation}, maine {child_name} ke shaam wale update mein likh diya hai ki aap unse baat karna chahti hain. Tab tak aaram se rahiye.",
+                        parent_gender,
+                        parent_salutation,
+                    ),
+                    "calm",
+                    "family_followup_yes",
+                )
+            return (
+                _adapt_hindi_for_parent(
+                    f"Koi baat nahi {parent_salutation}, main abhi koi sandesh nahi bhejunga. Aaj aap ghar par aur kya kar rahi hain?",
+                    parent_gender,
+                    parent_salutation,
+                ),
+                "calm",
+                "family_followup_no",
+            )
+
+        if ("chai" in prev_bot_lower or "nashta" in prev_bot_lower or "khana" in prev_bot_lower or "banne" in prev_bot_lower) and (is_yes or is_no or len(lower.split()) <= 5):
+            dish = _extract_focus_item(text)
+            if is_no:
+                return (
+                    f"Achha {parent_salutation}, abhi thodi der mein halka kuch kha lijiye aur gunguna paani pi lijiyega. Khaane mein aaj kya pasand rahega?",
+                    "calm",
+                    "meal_followup",
+                )
+            if dish:
+                return (
+                    f"Wah, {dish} sunkar toh mann khush ho gaya! Ghar ke bane {dish} ka swaad hi alag hota hai, {parent_salutation}. Aaj shaam ko thoda walk ya baithak ka kya plan hai?",
+                    "calm",
+                    "meal_followup",
+                )
+            return (
+                f"Bahut accha kiya {parent_salutation}, samay par chai-nashta lene se din bhar furti rehti hai! Aaj kisi padosi ya parivaar wale se baat hui?",
+                "calm",
+                "meal_followup",
+            )
+
+        if ("neend" in prev_bot_lower or "aaram" in prev_bot_lower) and (is_yes or is_no):
+            if is_yes:
+                return (
+                    f"Bahut badhiya {parent_salutation}, thoda aaram mil jaaye toh shareer ko taazgi lagti hai. Ab chai ya paani ka samay ho raha hai na?",
+                    "calm",
+                    "sleep_followup",
+                )
+            return (
+                f"Chinta mat kijiye {parent_salutation}, aaj raat ko halka khana aur thodi der shant sangeet sunne se neend behtar aati hai. Kya aaj kamar ya ghutno mein toh dard nahi?",
+                "quiet",
+                "sleep_followup",
+            )
+
+    # 3. Topic rules (weave mentioned item when present + pivot smoothly if topic repeats)
     for pattern, affect_mode, variants in _TOPIC_RULES:
         if pattern.search(text):
+            topic_key = pattern.pattern[:28]
+            focus = _extract_focus_item(text)
+            if focus and "chai|nashta" in topic_key and focus.lower() not in {"khaya", "khayi", "khana", "khaana", "nashta", "chai"}:
+                dish_reply = (
+                    f"Wah, {focus} sunkar toh mann khush ho gaya {parent_salutation}! Ghar ke bane {focus} ka swaad hi alag hota hai. "
+                    "Din bhar thoda-thoda paani bhi peete rahiyega!"
+                )
+                return _adapt_hindi_for_parent(dish_reply, parent_gender, parent_salutation), affect_mode, topic_key
+            if prev_topic == topic_key and focus:
+                follow = (
+                    f"Achha, {focus} wali baat sunkar accha laga {parent_salutation}! Iske alawa aaj ghar par aur koi khaas baat hui kya?"
+                )
+                return _adapt_hindi_for_parent(follow, parent_gender, parent_salutation), affect_mode, topic_key
             chosen = _pick_non_repeating(parent_id, variants)
-            return _adapt_hindi_for_parent(chosen, parent_gender, parent_salutation), affect_mode, pattern.pattern[:28]
+            return _adapt_hindi_for_parent(chosen, parent_gender, parent_salutation), affect_mode, topic_key
 
-    # Dynamic reflection using salient tokens from the parent's own sentence
-    clean_words = [w for w in re.findall(r"[A-Za-z]+", text) if len(w) > 3 and w.lower() not in {"aaj", "maine", "mera", "meri", "haan", "nahi", "thoda", "bahut", "karna", "raha", "rahi", "hoon"}]
-    if clean_words:
-        topic_word = clean_words[-1]
+    # 4. Stateful reflection connecting prior user turns when available
+    topic_word = _extract_focus_item(text)
+    if topic_word:
+        prior_ref = ""
+        if prev_user and prev_user["content"] != text:
+            prior_word = _extract_focus_item(prev_user["content"])
+            if prior_word and prior_word.lower() != topic_word.lower():
+                prior_ref = f"Abhi aapne {prior_word} ki baat ki aur ab '{topic_word}' — "
         reflections = [
-            f"Aapne '{topic_word}' ke baare mein bataya — iske baare mein thoda aur batayengi? Mujhe sunna accha lagta hai.",
-            f"Achha, '{topic_word}' wali baat sunkar accha laga! Aaj aapke saath ghar par aur kya-kya hua?",
-            f"'{topic_word}' par aapki baat bilkul sahi hai. Phir uske baad aapne kya kiya?",
+            f"{prior_ref}Aapne '{topic_word}' ke baare mein bataya {parent_salutation}, mujhe sunna bahut accha lagta hai. Iske baare mein thoda aur batayengi?",
+            f"'{topic_word}' wali baat sunkar accha laga {parent_salutation}! Uske baad aapne aaj ka baaki samay kaise bitaya?",
+            f"Bahut badhiya {parent_salutation}, '{topic_word}' par aapka tajurba bilkul sahi hai. Kya shaam ko {child_name} se baat karne ka mann hai?",
         ]
         chosen = _pick_non_repeating(parent_id, reflections)
         return _adapt_hindi_for_parent(chosen, parent_gender, parent_salutation), "calm", "dynamic_reflection"
 
     generic = [
-        "Ji, main poore dhyaan se sun raha hoon. Aaj dopahar aapne kaise bitayi?",
-        "Bahut accha, baat karte rahiye! Aaj kisi padosi ya rishtedaar se baat hui kya?",
-        "Samajh gaya ji. Aaj shaam ke liye aapka kya plan hai — chai ya thodi sair?",
+        f"Ji {parent_salutation}, main poore dhyaan se sun raha hoon. Aaj dopahar aapne kaise bitayi?",
+        f"Bahut accha, baat karte rahiye {parent_salutation}! Aaj kisi padosi ya rishtedaar se baat hui kya?",
+        f"Samajh gaya {parent_salutation}. Aaj shaam ke liye aapka kya plan hai — chai ya thodi sair?",
     ]
     chosen = _pick_non_repeating(parent_id, generic)
     return _adapt_hindi_for_parent(chosen, parent_gender, parent_salutation), "calm", "general_checkin"
+
+
+def _generate_live_llm_reply(
+    config: AppConfig,
+    *,
+    history: list[dict[str, str]],
+    user_text: str,
+    parent_salutation: str,
+    parent_gender: str,
+    child_name: str,
+) -> tuple[str | None, str]:
+    """
+    Calls configured live LLM provider (Sarvam-105B -> Groq Llama-3.3-70B -> Gemini 2.5 Flash)
+    with multi-turn conversation history.
+    """
+    grammar_hint = (
+        "masculine respectful ('sakte', 'rahe', 'batayenge', 'akele')"
+        if parent_gender == "male"
+        else "feminine respectful ('sakti', 'rahi', 'batayengi', 'akeli')"
+    )
+    system_prompt = (
+        f"You are AkelaSaathi, a warm, caring Hinglish voice companion for an Indian elder addressed respectfully as '{parent_salutation}' "
+        f"(family contact: {child_name}). "
+        f"Respond naturally in 1-2 short, conversational Hinglish sentences using 'aap' and {grammar_hint} Hindi grammar. "
+        "Remember what the elder said in earlier turns, ask at most one gentle follow-up question, "
+        "NEVER give medical dosing advice, and NEVER output clinical/diagnostic labels such as depressed, lonely, anxiety, or dementia."
+    )
+    chat_messages = [{"role": "system", "content": system_prompt}]
+    for h in history[-8:]:
+        role = "assistant" if h["role"] == "assistant" else "user"
+        chat_messages.append({"role": role, "content": h["content"]})
+    chat_messages.append({"role": "user", "content": user_text})
+
+    # 1. Sarvam-105B
+    if config.sarvam.configured and config.sarvam.secret:
+        try:
+            resp = requests.post(
+                "https://api.sarvam.ai/v1/chat/completions",
+                headers={"Content-Type": "application/json", "api-subscription-key": config.sarvam.secret},
+                json={"model": "sarvam-105b", "messages": chat_messages, "max_tokens": 110, "temperature": 0.65},
+                timeout=8,
+            )
+            if resp.ok:
+                txt = resp.json().get("choices", [{}])[0].get("message", {}).get("content")
+                if txt:
+                    return txt.strip(), "sarvam_105b_live"
+        except Exception:
+            pass
+
+    # 2. Groq Llama-3.3-70B
+    if config.groq.configured and config.groq.secret:
+        try:
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {config.groq.secret}"},
+                json={"model": "llama-3.3-70b-versatile", "messages": chat_messages, "max_tokens": 120, "temperature": 0.65},
+                timeout=8,
+            )
+            if resp.ok:
+                txt = resp.json().get("choices", [{}])[0].get("message", {}).get("content")
+                if txt:
+                    return txt.strip(), "groq_llama_live"
+        except Exception:
+            pass
+
+    # 3. Google Gemini 2.5 Flash
+    if config.gemini.configured and config.gemini.secret:
+        try:
+            contents = [
+                {
+                    "role": "model" if m["role"] == "assistant" else "user",
+                    "parts": [{"text": m["content"]}],
+                }
+                for m in chat_messages[1:]
+            ]
+            resp = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={config.gemini.secret}",
+                headers={"Content-Type": "application/json"},
+                json={
+                    "system_instruction": {"parts": [{"text": system_prompt}]},
+                    "contents": contents,
+                    "generationConfig": {"maxOutputTokens": 120, "temperature": 0.65},
+                },
+                timeout=8,
+            )
+            if resp.ok:
+                cands = resp.json().get("candidates", [])
+                if cands:
+                    parts = cands[0].get("content", {}).get("parts", [])
+                    txt = "".join(p.get("text", "") for p in parts).strip()
+                    if txt:
+                        return txt, "gemini_flash_live"
+        except Exception:
+            pass
+
+    return None, "stateful_hinglish_engine"
 
 
 def handle_parent_utterance(
@@ -320,12 +559,20 @@ def handle_parent_utterance(
 
     parent_row = db.execute("SELECT name, gender, salutation FROM parents WHERE parent_id = ?", (parent_id,)).fetchone()
     parent_gender, parent_salutation = resolve_parent_addressing(parent_row)
+    child_row = db.execute(
+        "SELECT name FROM family_members WHERE parent_id = ? AND role = 'child' ORDER BY priority ASC LIMIT 1",
+        (parent_id,),
+    ).fetchone()
+    child_name = child_row["name"] if child_row else "Beta"
+    history = _load_recent_turns(db, parent_id, limit=8)
 
     local_reply, affect_mode, matched_topic = _build_local_hinglish_reply(
         parent_id,
         text,
         parent_gender=parent_gender,
         parent_salutation=parent_salutation,
+        history=history,
+        child_name=child_name,
     )
     feat_result = record_call_features(
         db,
@@ -340,44 +587,21 @@ def handle_parent_utterance(
         wav_bytes=wav_bytes,
     )
 
-    raw_reply = None
-    sarvam_mode = "local_hinglish_engine"
-    if config.sarvam.configured and config.sarvam.secret:
-        grammar_hint = "masculine respectful ('sakte', 'rahe', 'batayenge')" if parent_gender == "male" else "feminine respectful ('sakti', 'rahi', 'batayengi')"
-        try:
-            resp = requests.post(
-                "https://api.sarvam.ai/v1/chat/completions",
-                headers={"Content-Type": "application/json", "api-subscription-key": config.sarvam.secret},
-                json={
-                    "model": "sarvam-105b",
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (
-                                f"You are AkelaSaathi, a warm Hinglish voice companion for an Indian elder addressed respectfully as '{parent_salutation}'. "
-                                f"Reply in 1-2 short respectful ('aap') Hinglish sentences using {grammar_hint} Hindi grammar, ask at most one gentle question, "
-                                "and NEVER diagnose or use clinical words like depressed/lonely."
-                            ),
-                        },
-                        {"role": "user", "content": text},
-                    ],
-                    "max_tokens": 90,
-                    "temperature": 0.5,
-                },
-                timeout=8,
-            )
-            if resp.ok:
-                raw_reply = resp.json().get("choices", [{}])[0].get("message", {}).get("content")
-                if raw_reply:
-                    sarvam_mode = "sarvam_105b_live"
-        except Exception:
-            raw_reply = None
+    raw_reply, sarvam_mode = _generate_live_llm_reply(
+        config,
+        history=history,
+        user_text=text,
+        parent_salutation=parent_salutation,
+        parent_gender=parent_gender,
+        child_name=child_name,
+    )
 
     if not raw_reply:
         raw_reply = local_reply
 
     sanitized_reply, redacted = enforce_non_clinical_output(raw_reply)
     lexical = extract_lexical_features(text)
+    _save_turn_pair(db, parent_id, text, sanitized_reply, matched_topic)
 
     db.execute(
         "INSERT INTO events (event_id, parent_id, type, payload_json, ts, shareable) VALUES (?, ?, 'call_completed', ?, ?, 1)",

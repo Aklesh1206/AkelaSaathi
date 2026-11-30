@@ -104,6 +104,8 @@ export default function App() {
   const [serviceKeysInfo, setServiceKeysInfo] = useState(null);
   const [keyDraft, setKeyDraft] = useState({
     SARVAM_API_KEY: '',
+    GROQ_API_KEY: '',
+    GEMINI_API_KEY: '',
     TWILIO_ACCOUNT_SID: '',
     TWILIO_AUTH_TOKEN: '',
     TWILIO_PHONE_NUMBER: '',
@@ -288,9 +290,17 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ parentId: selectedParentId, utterance: text, slot: callSlot, durationSeconds: 95, audioBase64 }),
       });
+      const modeLabel =
+        res.sarvamMode === 'sarvam_105b_live'
+          ? 'Sarvam-105B Live'
+          : res.sarvamMode === 'groq_llama_live'
+            ? 'Groq Llama Live'
+            : res.sarvamMode === 'gemini_flash_live'
+              ? 'Gemini Flash Live'
+              : res.intent.replace(/_/g, ' ');
       setChatMessages((prev) => [
         ...prev,
-        { role: 'bot', speaker: 'AkelaSaathi', text: res.reply, tag: res.intent.replace(/_/g, ' ') },
+        { role: 'bot', speaker: 'AkelaSaathi', text: res.reply, tag: modeLabel },
       ]);
       speakText(res.reply, res.speechText);
       if (res.escalation) {
@@ -488,7 +498,12 @@ export default function App() {
   const quickUtterances = getQuickUtterances(parentGender);
   const currentNavMeta = NAV_ITEMS.find((n) => n.id === activeNav) || NAV_ITEMS[0];
   const todayConfirmedCount = todayConfirmedIds.size;
-  const allExternalUnset = !state.integrations.sarvam.configured && !state.integrations.twilio.configured && !state.integrations.whatsapp.configured;
+  const allExternalUnset =
+    !state.integrations.sarvam.configured &&
+    !state.integrations.groq?.configured &&
+    !state.integrations.gemini?.configured &&
+    !state.integrations.twilio.configured &&
+    !state.integrations.whatsapp.configured;
 
   return (
     <>
@@ -1583,7 +1598,7 @@ export default function App() {
                     </span>
                   </div>
                   <p className="small muted">
-                    App starts with zero keys. Enter your own Sarvam, Twilio, or Meta WhatsApp keys here to switch from local simulation to live APIs.
+                    App starts with zero keys. Add an optional free Gemini, Groq, or Sarvam key for live LLM conversations, or Twilio/WhatsApp keys for live calls &amp; digests.
                   </p>
                   <form
                     onSubmit={async (e) => {
@@ -1596,6 +1611,8 @@ export default function App() {
                       setServiceKeysInfo(res);
                       setKeyDraft({
                         SARVAM_API_KEY: '',
+                        GROQ_API_KEY: '',
+                        GEMINI_API_KEY: '',
                         TWILIO_ACCOUNT_SID: '',
                         TWILIO_AUTH_TOKEN: '',
                         TWILIO_PHONE_NUMBER: '',
@@ -1608,6 +1625,8 @@ export default function App() {
                   >
                     {[
                       ['SARVAM_API_KEY', 'Sarvam AI Key (ASR/TTS/105B)'],
+                      ['GROQ_API_KEY', 'Groq API Key (Free Fast Llama-3.3-70B Chat)'],
+                      ['GEMINI_API_KEY', 'Google Gemini Key (Free Gemini 2.5 Flash Chat)'],
                       ['TWILIO_ACCOUNT_SID', 'Twilio Account SID'],
                       ['TWILIO_AUTH_TOKEN', 'Twilio Auth Token'],
                       ['TWILIO_PHONE_NUMBER', 'Twilio Phone Number'],
@@ -1642,6 +1661,8 @@ export default function App() {
                             method: 'PUT',
                             body: JSON.stringify({
                               SARVAM_API_KEY: '',
+                              GROQ_API_KEY: '',
+                              GEMINI_API_KEY: '',
                               TWILIO_ACCOUNT_SID: '',
                               TWILIO_AUTH_TOKEN: '',
                               TWILIO_PHONE_NUMBER: '',

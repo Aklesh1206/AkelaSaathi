@@ -549,6 +549,69 @@ class AkelaSaathiTestSuite(unittest.TestCase):
         self.assertIn("Babaji", json.loads(b2.decode("utf-8"))["reply"])
         db.close()
 
+    def test_multi_turn_stateful_chat_and_llm_keys(self) -> None:
+        db = init_database(":memory:")
+        cfg = get_config()
+
+        # Turn 1: Greeting on a clean parent profile
+        s_cp, _, b_cp = dispatch_request(
+            db,
+            cfg,
+            "POST",
+            "/api/parents",
+            json.dumps({"name": "Sita Devi", "city": "Indore", "phone": "+919800003344", "gender": "female", "salutation": "Maa"}).encode("utf-8"),
+        )
+        self.assertEqual(s_cp, 201)
+        chat_pid = json.loads(b_cp.decode("utf-8"))["parent"]["parent_id"]
+
+        s1, _, b1 = dispatch_request(
+            db,
+            cfg,
+            "POST",
+            "/api/voice/utterance",
+            json.dumps({"parentId": chat_pid, "utterance": "Namaste", "slot": "morning"}).encode("utf-8"),
+        )
+        self.assertEqual(s1, 200)
+        r1 = json.loads(b1.decode("utf-8"))
+        self.assertIn("chai", r1["reply"].lower())
+
+        # Turn 2: Follow-up naming a specific dish ("poha") weaves exact entity cleanly
+        s2, _, b2 = dispatch_request(
+            db,
+            cfg,
+            "POST",
+            "/api/voice/utterance",
+            json.dumps({"parentId": chat_pid, "utterance": "Haan poha khaya", "slot": "morning"}).encode("utf-8"),
+        )
+        self.assertEqual(s2, 200)
+        r2 = json.loads(b2.decode("utf-8"))
+        self.assertIn("poha", r2["reply"].lower())
+
+        # Turn 3: Direct conversational question about AkelaSaathi itself
+        s3, _, b3 = dispatch_request(
+            db,
+            cfg,
+            "POST",
+            "/api/voice/utterance",
+            json.dumps({"parentId": chat_pid, "utterance": "Tumhara naam kya hai, kaise ho?", "slot": "morning"}).encode("utf-8"),
+        )
+        self.assertEqual(s3, 200)
+        self.assertIn("akelasaathi", json.loads(b3.decode("utf-8"))["reply"].lower())
+
+        # Optional Groq / Gemini keys persist & clear cleanly in runtime settings
+        s_put, _, b_put = dispatch_request(
+            db,
+            cfg,
+            "PUT",
+            "/api/settings/keys",
+            json.dumps({"GROQ_API_KEY": "gsk_test_demo_key_123456", "GEMINI_API_KEY": "AIzaSy_test_demo_key_999"}).encode("utf-8"),
+        )
+        self.assertEqual(s_put, 200)
+        k_json = json.loads(b_put.decode("utf-8"))
+        self.assertTrue(k_json["integrations"]["groq"]["configured"])
+        self.assertTrue(k_json["integrations"]["gemini"]["configured"])
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

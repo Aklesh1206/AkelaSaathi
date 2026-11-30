@@ -49,12 +49,16 @@ class AppConfig:
     public_base_url: str
     require_auth: bool
     sarvam: IntegrationStatus
+    groq: IntegrationStatus
+    gemini: IntegrationStatus
     twilio: IntegrationStatus
     whatsapp: IntegrationStatus
 
     def integrations_dict(self) -> dict:
         return {
             "sarvam": self.sarvam.to_public_dict(),
+            "groq": self.groq.to_public_dict(),
+            "gemini": self.gemini.to_public_dict(),
             "twilio": self.twilio.to_public_dict(),
             "whatsapp": self.whatsapp.to_public_dict(),
         }
@@ -70,6 +74,8 @@ def get_config() -> AppConfig:
     require_auth = os.environ.get("REQUIRE_AUTH", "false").strip().lower() in ("1", "true", "yes")
 
     sarvam_key = os.environ.get("SARVAM_API_KEY", "")
+    groq_key = os.environ.get("GROQ_API_KEY", "")
+    gemini_key = os.environ.get("GEMINI_API_KEY", "")
     twilio_sid = os.environ.get("TWILIO_ACCOUNT_SID", "")
     twilio_tok = os.environ.get("TWILIO_AUTH_TOKEN", "")
     twilio_phone = os.environ.get("TWILIO_PHONE_NUMBER", "")
@@ -77,6 +83,8 @@ def get_config() -> AppConfig:
     wa_phone_id = os.environ.get("WHATSAPP_PHONE_ID", "")
 
     sarvam_ok = _is_configured(sarvam_key)
+    groq_ok = _is_configured(groq_key)
+    gemini_ok = _is_configured(gemini_key)
     twilio_ok = _is_configured(twilio_sid) and _is_configured(twilio_tok)
     wa_ok = _is_configured(wa_token) and _is_configured(wa_phone_id)
 
@@ -94,7 +102,25 @@ def get_config() -> AppConfig:
             status_message=(
                 "Connected (Sarvam Saaras v4 / Bulbul v4 / 105B)"
                 if sarvam_ok
-                else "Key not set — using local Hinglish engine & browser speech fallback"
+                else "Key not set — using stateful Hinglish engine & Edge neural TTS"
+            ),
+        ),
+        groq=IntegrationStatus(
+            configured=groq_ok,
+            secret=groq_key.strip() if groq_ok else None,
+            status_message=(
+                "Connected (Groq Llama-3.3-70B Live)"
+                if groq_ok
+                else "Key not set — optional fast live Hinglish chat"
+            ),
+        ),
+        gemini=IntegrationStatus(
+            configured=gemini_ok,
+            secret=gemini_key.strip() if gemini_ok else None,
+            status_message=(
+                "Connected (Gemini 2.5 Flash Live)"
+                if gemini_ok
+                else "Key not set — optional Google Gemini Hinglish chat"
             ),
         ),
         twilio=IntegrationStatus(
