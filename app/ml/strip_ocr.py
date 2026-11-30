@@ -6,12 +6,14 @@ import base64
 import io
 import re
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
 
+import cv2
 import numpy as np
 import requests
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageOps
 
 from app.services.tts_service import to_hindi_speech_script
 from app.utils.fuzzy import normalize_text, similarity_ratio
@@ -22,12 +24,13 @@ except Exception:
     RapidOCR = None  # type: ignore[assignment]
 
 _RAPID_OCR_INSTANCE = None
+_OCR_LOCK = threading.Lock()
 
 
 def _get_rapid_ocr():
     global _RAPID_OCR_INSTANCE
     if _RAPID_OCR_INSTANCE is None and RapidOCR is not None:
-        _RAPID_OCR_INSTANCE = RapidOCR()
+        _RAPID_OCR_INSTANCE = RapidOCR(text_score=0.3, box_thresh=0.25, unclip_ratio=1.8)
     return _RAPID_OCR_INSTANCE
 
 _MONTH_MAP = {
@@ -58,10 +61,24 @@ _BOILERPLATE_RE = re.compile(
 
 def _clean_ocr_text_line(line: str) -> str:
     cleaned = re.sub(r"\s+", " ", line).strip()
+    cleaned = re.sub(r"([a-z])([A-Z])", r"\1 \2", cleaned)
+    cleaned = re.sub(r"(?i)([a-z])(tablets?|capsules?|syrup)\b", r"\1 \2", cleaned)
+    cleaned = re.sub(r"(?i)(tablets?|capsules?|syrup)\s*(usp|usr|ip|bp)\b", r"\1 \2", cleaned)
+    cleaned = re.sub(r"(?i)\b(tablets?|capsules?)\s+us[pr]\b", r"\1 USP", cleaned)
     cleaned = re.sub(r"\bTabl[ae]ts?\s*I\.?P\.?\b", "Tablets IP", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bTabkets\s*I\.?P\.?\b", "Tablets IP", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"(\d)(mg|mcg|ml)\b", r"\1 \2", cleaned, flags=re.IGNORECASE)
-    return cleaned
+    cleaned = re.sub(r"(\d)\s*(mg|mcg|ml)\b", r"\1 \2", cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _decode_rgb_white_bg(img_bytes: bytes) -> Image.Image:
+    pil_img = ImageOps.exif_transpose(Image.open(io.BytesIO(img_bytes)))
+    if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
+        rgba = pil_img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[3])
+        return bg.convert("RGB")
+    return pil_img.convert("RGB")
 
 
 def extract_strip_text_from_base64(
@@ -71,15 +88,18 @@ def extract_strip_text_from_base64(
 ) -> dict[str, object]:
     """
     Extracts printed label text directly from an uploaded medicine-strip photo.
-    Uses local CPU RapidOCR (with automatic 0/270/90 deg orientation checks for sideways expiry stamps)
-    and optional literal Gemini Vision OCR fallback when configured.
+    Uses local CPU RapidOCR (upscaling small images, RGBA white-compositing, CLAHE foil contrast boost,
+    and automatic orientation checks for sideways expiry stamps) plus optional literal Gemini Vision OCR.
     """
     quality = compute_image_quality_from_base64(image_b64)
     raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
     img_bytes = base64.b64decode(raw)
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(img_bytes))).convert("RGB")
-    img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
-    img = ImageEnhance.Contrast(img).enhance(1.22)
+    img = _decode_rgb_white_bg(img_bytes)
+    if max(img.size) < 900:
+        scale = 900.0 / max(img.size)
+        img = img.resize((int(img.width * scale), int(img.height * scale)), Image.Resampling.LANCZOS)
+    elif max(img.size) > 1280:
+        img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
 
     lines: list[str] = []
     seen_norm: set[str] = set()
@@ -88,18 +108,35 @@ def extract_strip_text_from_base64(
     ocr = _get_rapid_ocr()
     if ocr is not None:
         engine = "rapidocr_onnx_cpu"
-        for angle in (0, 270, 90):
-            candidate_img = img.rotate(angle, expand=True) if angle else img
-            res, _ = ocr(np.asarray(candidate_img))
+        bgr = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
+
+        def _collect(arr: np.ndarray, min_conf: float = 0.45) -> None:
+            with _OCR_LOCK:
+                res, _ = ocr(arr)
             for item in res or []:
+                conf = float(item[2]) if len(item) > 2 else 1.0
+                if conf < min_conf:
+                    continue
                 line = _clean_ocr_text_line(str(item[1] or ""))
                 norm = line.lower()
                 if len(line) >= 2 and norm not in seen_norm:
                     seen_norm.add(norm)
                     lines.append(line)
+
+        # Pass 1: upright BGR + CLAHE contrast boost for silver foil strips
+        _collect(bgr, min_conf=0.45)
+        merged_0 = " | ".join(lines)
+        if not lines or not (_STRENGTH_REGEX.search(merged_0) and _EXP_REGEX.search(merged_0)):
+            gray0 = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            clahe0 = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray0)
+            _collect(clahe0, min_conf=0.48)
+
+        # Pass 2: check rotated orientations when expiry or strength wasn't found horizontally
+        for rot_code in (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE):
             merged_so_far = " | ".join(lines)
             if _STRENGTH_REGEX.search(merged_so_far) and _EXP_REGEX.search(merged_so_far):
                 break
+            _collect(cv2.rotate(bgr, rot_code), min_conf=0.50)
 
     extracted_text = " | ".join(lines).strip()
     parsed = parse_strip_text(extracted_text)
@@ -315,7 +352,7 @@ def verify_medicine_strip(
             ocr_engine = "ocr_error"
 
     parsed = parse_strip_text(ocr_text)
-    if not parsed["drugName"] or parsed["strengthValue"] is None:
+    if not parsed["drugName"]:
         spoken_message = "Strip par dawai ka naam ya power saaf nahi padh paaya. Main aapke bete/beti ko phone laga dun?"
         check_id = f"chk_{uuid.uuid4().hex[:8]}"
         db.execute(
@@ -326,7 +363,7 @@ def verify_medicine_strip(
             (
                 check_id,
                 parent_id,
-                str(parsed["drugName"] or "unknown"),
+                "unknown",
                 f"{parsed['strengthValue']} {parsed['strengthUnit']}" if parsed["strengthValue"] else "unknown",
                 str(parsed["expiryRaw"]),
                 retakes,
@@ -400,7 +437,12 @@ def verify_medicine_strip(
 
     top1 = scored_schedule[0] if scored_schedule else None
     top2 = scored_schedule[1] if len(scored_schedule) > 1 else None
-    printed_strength = f"{parsed['strengthValue']:g} {parsed['strengthUnit']}"
+    strength_missing = parsed["strengthValue"] is None
+    printed_strength = (
+        f"{parsed['strengthValue']:g} {parsed['strengthUnit']}"
+        if not strength_missing
+        else "Not clearly visible"
+    )
     is_ambiguous = bool(top1 and top2 and top1["score"] >= 70.0 and abs(top1["score"] - top2["score"]) < 5.0)
 
     status = "no_match"
@@ -425,8 +467,23 @@ def verify_medicine_strip(
         offer_family_call = True
         guardrails_triggered.append("G4")
         spoken_message = (
-            f"Yeh strip kehti hai {canonical_name} {printed_strength}, expiry {parsed['expiryRaw']}. "
-            "Yeh aapke schedule mein nahi mili. Main aapke bete/beti ko phone laga dun?"
+            (
+                f"Yeh strip kehti hai {canonical_name}, expiry {parsed['expiryRaw']} (mg power saaf nahi dikh rahi). "
+                "Yeh aapke schedule mein nahi mili. Main aapke bete/beti ko phone laga dun?"
+            )
+            if strength_missing
+            else (
+                f"Yeh strip kehti hai {canonical_name} {printed_strength}, expiry {parsed['expiryRaw']}. "
+                "Yeh aapke schedule mein nahi mili. Main aapke bete/beti ko phone laga dun?"
+            )
+        )
+    elif strength_missing:
+        status = "low_confidence"
+        offer_family_call = True
+        guardrails_triggered.append("G4")
+        spoken_message = (
+            f"Strip par {top1['item']['drug_name']} likha dikh raha hai, lekin iski mg power saaf nahi padh paaya. "
+            "Kripya thoda pass se photo lijiye ya main aapke bete/beti se poochh lun?"
         )
     elif top1["score"] < 90.0:
         status = "low_confidence"
