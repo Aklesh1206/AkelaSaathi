@@ -10,6 +10,10 @@ RUN npm run build
 FROM python:3.12-slim
 WORKDIR /app
 
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libxcb1 libgomp1 && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN python -m venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -17,7 +21,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt && \
+    pip uninstall -y opencv-python || true && \
+    pip install --no-cache-dir --force-reinstall --no-deps "opencv-python-headless>=4.9.0"
 
 COPY app ./app
 COPY tests ./tests
@@ -35,6 +41,6 @@ ENV PORT=3000 \
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health').read()" || exit 1
+  CMD python -c "import os, urllib.request; p = os.environ.get('PORT', '3000'); urllib.request.urlopen(f'http://127.0.0.1:{p}/api/health').read()" || exit 1
 
 CMD ["python", "-m", "app.main"]
