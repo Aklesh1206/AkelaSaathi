@@ -25,6 +25,10 @@ class SimulateCallRequest(BaseModel):
     affectMode: Literal["calm", "quiet"] = "calm"
 
 
+class StripOcrRequest(BaseModel):
+    imageBase64: str = Field(min_length=20)
+
+
 class StripVerifyRequest(BaseModel):
     parentId: str = "parent_maa_01"
     ocrText: str = ""

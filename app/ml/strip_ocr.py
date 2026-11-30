@@ -10,10 +10,25 @@ import uuid
 from datetime import datetime, timezone
 
 import numpy as np
-from PIL import Image
+import requests
+from PIL import Image, ImageEnhance, ImageOps
 
 from app.services.tts_service import to_hindi_speech_script
 from app.utils.fuzzy import normalize_text, similarity_ratio
+
+try:
+    from rapidocr_onnxruntime import RapidOCR
+except Exception:
+    RapidOCR = None  # type: ignore[assignment]
+
+_RAPID_OCR_INSTANCE = None
+
+
+def _get_rapid_ocr():
+    global _RAPID_OCR_INSTANCE
+    if _RAPID_OCR_INSTANCE is None and RapidOCR is not None:
+        _RAPID_OCR_INSTANCE = RapidOCR()
+    return _RAPID_OCR_INSTANCE
 
 _MONTH_MAP = {
     "jan": 1, "january": 1,
@@ -31,10 +46,106 @@ _MONTH_MAP = {
 }
 
 _EXP_REGEX = re.compile(
-    r"(?:EXP|Exp\.?|Expiry|Use\s*before|Best\s*before)\s*[:\-]?\s*([A-Za-z]{3,9}\.?\s*\d{2,4}|\d{1,2}[/\-]\d{2,4})",
+    r"(?:EXP\.?|Expiry|Use\s*before|Best\s*before)\s*[:\-.]?\s*([A-Za-z]{3,9}\.?\s*\d{2,4}|\d{1,2}[/\-]\d{2,4})",
     re.IGNORECASE,
 )
 _STRENGTH_REGEX = re.compile(r"(\d+(?:\.\d+)?)\s*(mg|mcg|µg|ug|g|ml|iu)\b", re.IGNORECASE)
+_BOILERPLATE_RE = re.compile(
+    r"\b(warning|schedule|dosage|store|keep\s+out|manufactured|mfg\.?\s*lic|batch|b\.?\s*no|m\.?\s*r\.?\s*p|incl\.?\s*of|registered\s+medical|physician|children|protect\s+from|moisture|coated\s+tablet\s+contains)\b",
+    re.IGNORECASE,
+)
+
+
+def _clean_ocr_text_line(line: str) -> str:
+    cleaned = re.sub(r"\s+", " ", line).strip()
+    cleaned = re.sub(r"\bTabl[ae]ts?\s*I\.?P\.?\b", "Tablets IP", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bTabkets\s*I\.?P\.?\b", "Tablets IP", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(\d)(mg|mcg|ml)\b", r"\1 \2", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def extract_strip_text_from_base64(
+    image_b64: str,
+    *,
+    gemini_api_key: str | None = None,
+) -> dict[str, object]:
+    """
+    Extracts printed label text directly from an uploaded medicine-strip photo.
+    Uses local CPU RapidOCR (with automatic 0/270/90 deg orientation checks for sideways expiry stamps)
+    and optional literal Gemini Vision OCR fallback when configured.
+    """
+    quality = compute_image_quality_from_base64(image_b64)
+    raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+    img_bytes = base64.b64decode(raw)
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(img_bytes))).convert("RGB")
+    img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+    img = ImageEnhance.Contrast(img).enhance(1.22)
+
+    lines: list[str] = []
+    seen_norm: set[str] = set()
+    engine = "unavailable"
+
+    ocr = _get_rapid_ocr()
+    if ocr is not None:
+        engine = "rapidocr_onnx_cpu"
+        for angle in (0, 270, 90):
+            candidate_img = img.rotate(angle, expand=True) if angle else img
+            res, _ = ocr(np.asarray(candidate_img))
+            for item in res or []:
+                line = _clean_ocr_text_line(str(item[1] or ""))
+                norm = line.lower()
+                if len(line) >= 2 and norm not in seen_norm:
+                    seen_norm.add(norm)
+                    lines.append(line)
+            merged_so_far = " | ".join(lines)
+            if _STRENGTH_REGEX.search(merged_so_far) and _EXP_REGEX.search(merged_so_far):
+                break
+
+    extracted_text = " | ".join(lines).strip()
+    parsed = parse_strip_text(extracted_text)
+
+    if gemini_api_key and (not extracted_text or parsed["strengthValue"] is None or not parsed["drugName"]):
+        try:
+            mime_type = "image/png" if "image/png" in image_b64[:40].lower() else "image/jpeg"
+            resp = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_api_key.strip()}",
+                headers={"Content-Type": "application/json"},
+                json={
+                    "contents": [
+                        {
+                            "parts": [
+                                {
+                                    "text": (
+                                        "Transcribe ONLY the exact printed English medicine name, dosage strength (e.g. 5 mg, 400 mg), "
+                                        "and expiry date (e.g. EXP 12/2020) visible on this medicine strip photo on a single line. "
+                                        "Do not guess missing characters and do not give medical advice."
+                                    )
+                                },
+                                {"inline_data": {"mime_type": mime_type, "data": raw}},
+                            ]
+                        }
+                    ],
+                    "generationConfig": {"maxOutputTokens": 120, "temperature": 0.0},
+                },
+                timeout=10,
+            )
+            if resp.ok:
+                cands = resp.json().get("candidates", [])
+                if cands:
+                    vis_text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", [])).strip()
+                    if vis_text:
+                        extracted_text = _clean_ocr_text_line(vis_text)
+                        parsed = parse_strip_text(extracted_text)
+                        engine = "gemini_vision_ocr"
+        except Exception:
+            pass
+
+    return {
+        "extractedText": extracted_text,
+        "engine": engine,
+        "parsed": parsed,
+        "imageQuality": quality,
+    }
 
 
 def compute_image_quality_from_base64(image_b64: str) -> dict[str, float]:
@@ -57,7 +168,8 @@ def compute_image_quality_from_base64(image_b64: str) -> dict[str, float]:
         - padded[1:-1, 2:]
     )
     blur_score = float(np.var(laplacian))
-    glare_fraction = float(np.mean(gray > 245.0))
+    # True blown-out flash glare: clipped white (>=253) with near-zero local texture
+    glare_fraction = float(np.mean((gray >= 253.0) & (np.abs(laplacian) < 3.0)))
     return {
         "blurScore": round(blur_score, 2),
         "glareFraction": round(glare_fraction, 4),
@@ -101,8 +213,26 @@ def parse_strip_text(raw_text: str | None) -> dict[str, object]:
             expiry_dt = datetime(next_year, next_month, 1, tzinfo=timezone.utc)
             is_expired = expiry_dt < datetime.now(timezone.utc)
 
-    name_candidate = _EXP_REGEX.sub(" ", text)
+    segments = [seg.strip() for seg in re.split(r"[\n|]+", text) if seg.strip()]
+    best_segment = text
+    if len(segments) > 1:
+        def _seg_score(seg: str) -> int:
+            score = 0
+            if _STRENGTH_REGEX.search(seg):
+                score += 4
+            if re.search(r"\b(tablets?|capsules?|syrup|ip|bp|usp)\b", seg, re.IGNORECASE):
+                score += 3
+            if _BOILERPLATE_RE.search(seg):
+                score -= 5
+            return score
+
+        ranked = sorted(segments, key=_seg_score, reverse=True)
+        if _seg_score(ranked[0]) > 0:
+            best_segment = ranked[0]
+
+    name_candidate = _EXP_REGEX.sub(" ", best_segment)
     name_candidate = _STRENGTH_REGEX.sub(" ", name_candidate)
+    name_candidate = _BOILERPLATE_RE.sub(" ", name_candidate)
     name_candidate = re.sub(r"\b(tablets?|capsules?|ip|bp|usp|rx|batch|mfg|mrp|rs)\b", " ", name_candidate, flags=re.IGNORECASE)
     name_candidate = re.sub(r"[^A-Za-z\s\-]", " ", name_candidate)
     name_candidate = re.sub(r"\s+", " ", name_candidate).strip()
@@ -130,9 +260,11 @@ def verify_medicine_strip(
     glare_fraction: float = 0.02,
     retakes: int = 0,
     image_base64: str | None = None,
+    gemini_api_key: str | None = None,
 ) -> dict[str, object]:
     now = datetime.now(timezone.utc).isoformat()
     image_quality_source = "numeric_input"
+    ocr_engine = "manual_or_preset"
 
     if image_base64:
         try:
@@ -167,10 +299,20 @@ def verify_medicine_strip(
             "retakes": next_retakes,
             "offerFamilyCall": handoff,
             "spokenMessage": spoken_message,
+            "extractedText": ocr_text,
+            "ocrEngine": ocr_engine,
             "parsed": None,
             "imageQuality": {"blurScore": blur_score, "glareFraction": glare_fraction, "source": image_quality_source},
             "guardrailsTriggered": ["G4"],
         }
+
+    if image_base64 and not str(ocr_text or "").strip():
+        try:
+            ocr_out = extract_strip_text_from_base64(image_base64, gemini_api_key=gemini_api_key)
+            ocr_text = str(ocr_out.get("extractedText") or "")
+            ocr_engine = str(ocr_out.get("engine") or "rapidocr_onnx_cpu")
+        except Exception:
+            ocr_engine = "ocr_error"
 
     parsed = parse_strip_text(ocr_text)
     if not parsed["drugName"] or parsed["strengthValue"] is None:
@@ -198,6 +340,8 @@ def verify_medicine_strip(
             "status": "unreadable",
             "offerFamilyCall": True,
             "spokenMessage": spoken_message,
+            "extractedText": ocr_text,
+            "ocrEngine": ocr_engine,
             "parsed": parsed,
             "imageQuality": {"blurScore": blur_score, "glareFraction": glare_fraction, "source": image_quality_source},
             "guardrailsTriggered": ["G2", "G4"],
@@ -366,6 +510,8 @@ def verify_medicine_strip(
         "offerFamilyCall": offer_family_call,
         "spokenMessage": spoken_message,
         "speechText": to_hindi_speech_script(spoken_message),
+        "extractedText": ocr_text,
+        "ocrEngine": ocr_engine,
         "parsed": {**parsed, "canonicalName": canonical_name, "printedStrength": printed_strength},
         "matchedScheduleItem": {**top1["item"], "score": top1["score"]} if top1 else None,
         "lexiconSuggestion": (

@@ -612,6 +612,52 @@ class AkelaSaathiTestSuite(unittest.TestCase):
         self.assertTrue(k_json["integrations"]["gemini"]["configured"])
         db.close()
 
+    def test_automatic_image_ocr_extraction_without_manual_text(self) -> None:
+        import base64
+        import io
+        from PIL import Image, ImageDraw, ImageFont
+
+        db = init_database(":memory:")
+        cfg = get_config()
+
+        # Render a clear synthetic strip PNG with printed drug name, strength, and expiry
+        img = Image.new("RGB", (640, 220), color=(248, 248, 245))
+        draw = ImageDraw.Draw(img)
+        font = ImageFont.load_default(size=28) if hasattr(ImageFont, "load_default") else None
+        draw.rectangle([20, 20, 620, 200], outline=(30, 40, 60), width=3)
+        draw.text((40, 48), "Amlodipine Tablets IP 5 mg", fill=(10, 15, 25), font=font)
+        draw.text((40, 115), "EXP.03/2027", fill=(20, 20, 30), font=font)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        img_b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+        # 1. Dedicated OCR extraction endpoint reads drug, strength, expiry directly from image
+        s_ocr, _, b_ocr = dispatch_request(
+            db,
+            cfg,
+            "POST",
+            "/api/strip/ocr",
+            json.dumps({"imageBase64": img_b64}).encode("utf-8"),
+        )
+        self.assertEqual(s_ocr, 200)
+        ocr_json = json.loads(b_ocr.decode("utf-8"))
+        self.assertIn("amlodipine", ocr_json["extractedText"].lower())
+        self.assertEqual(ocr_json["parsed"]["strengthValue"], 5.0)
+
+        # 2. Calling /api/strip/verify with imageBase64 and empty ocrText automatically OCRs and verifies
+        s_ver, _, b_ver = dispatch_request(
+            db,
+            cfg,
+            "POST",
+            "/api/strip/verify",
+            json.dumps({"parentId": "parent_maa_01", "ocrText": "", "imageBase64": img_b64}).encode("utf-8"),
+        )
+        self.assertEqual(s_ver, 200)
+        ver_json = json.loads(b_ver.decode("utf-8"))
+        self.assertEqual(ver_json["status"], "verified_match")
+        self.assertIn("amlodipine", ver_json["extractedText"].lower())
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

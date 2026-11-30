@@ -82,11 +82,14 @@ export default function App() {
   const [escSecondsLeft, setEscSecondsLeft] = useState(8);
   const chatBottomRef = useRef(null);
 
-  const [stripText, setStripText] = useState('Amlodipine Tablets IP 5 mg EXP Mar 2027');
+  const [stripText, setStripText] = useState('');
   const [blurScore, setBlurScore] = useState(180);
   const [glareFraction, setGlareFraction] = useState(0.02);
+  const [showManualStripTools, setShowManualStripTools] = useState(false);
   const [uploadedPreview, setUploadedPreview] = useState('');
   const [uploadedImageBase64, setUploadedImageBase64] = useState(null);
+  const [extractingOcr, setExtractingOcr] = useState(false);
+  const [ocrEngineLabel, setOcrEngineLabel] = useState('');
   const [stripResult, setStripResult] = useState(null);
   const [medName, setMedName] = useState('');
   const [medStrength, setMedStrength] = useState('');
@@ -1060,39 +1063,29 @@ export default function App() {
                     <span className="badge badge-primary">Exact Strength Check</span>
                   </div>
                   <p className="small muted">
-                    Reads printed label text deterministically, checks image sharpness &amp; glare, and verifies exact strength &amp; expiry against {parentSalutation}&apos;s schedule.
+                    Upload a photo of any medicine strip — AkelaSaathi extracts the printed name, strength &amp; expiry automatically, checks sharpness &amp; glare, and compares against {parentSalutation}&apos;s schedule.
                   </p>
-
-                  <div className="chip-bar" style={{ marginBottom: 14 }}>
-                    {STRIP_PRESETS.map((p) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        className={`chip-btn ${stripText === p.text ? 'active' : ''}`}
-                        onClick={() => {
-                          setStripText(p.text);
-                          setBlurScore(p.blur);
-                          setGlareFraction(p.glare);
-                        }}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
 
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      if (!stripText.trim() && !uploadedImageBase64) {
+                        setErrorMsg('Please upload a medicine strip photo (or expand Test Presets / Manual Override).');
+                        return;
+                      }
                       const res = await api('/api/strip/verify', {
                         method: 'POST',
                         body: JSON.stringify({
                           parentId: selectedParentId,
                           ocrText: stripText,
-                          blurScore: Number(blurScore),
-                          glareFraction: Number(glareFraction),
+                          blurScore: Number(blurScore || 160),
+                          glareFraction: Number(glareFraction || 0),
                           imageBase64: uploadedImageBase64,
                         }),
                       });
+                      if (res.extractedText && !stripText.trim()) {
+                        setStripText(res.extractedText);
+                      }
                       if (res.imageQuality) {
                         setBlurScore(res.imageQuality.blurScore);
                         setGlareFraction(res.imageQuality.glareFraction);
@@ -1103,8 +1096,10 @@ export default function App() {
                     }}
                   >
                     <label className="dropzone" style={{ display: 'block', marginBottom: 14 }}>
-                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>Upload Strip Photo (Optional)</div>
-                      <div className="small muted">Checks sharpness &amp; glare automatically</div>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>
+                        {extractingOcr ? '🔍 Extracting label & verifying strip...' : '📷 Upload or Snap Medicine Strip Photo'}
+                      </div>
+                      <div className="small muted">Automatically reads printed drug name, mg strength, expiry, sharpness &amp; glare</div>
                       <input
                         type="file"
                         accept="image/*"
@@ -1112,10 +1107,52 @@ export default function App() {
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
+                          e.target.value = '';
                           const reader = new FileReader();
-                          reader.onload = () => {
-                            setUploadedImageBase64(reader.result);
-                            setUploadedPreview(reader.result);
+                          reader.onload = async () => {
+                            const b64 = reader.result;
+                            setUploadedImageBase64(b64);
+                            setUploadedPreview(b64);
+                            setStripText('');
+                            setExtractingOcr(true);
+                            setOcrEngineLabel('');
+                            try {
+                              const ocrRes = await api('/api/strip/ocr', {
+                                method: 'POST',
+                                body: JSON.stringify({ imageBase64: b64 }),
+                              });
+                              const qBlur = ocrRes.imageQuality?.blurScore ?? 180;
+                              const qGlare = ocrRes.imageQuality?.glareFraction ?? 0.02;
+                              setBlurScore(qBlur);
+                              setGlareFraction(qGlare);
+                              const extText = ocrRes.extractedText || '';
+                              setStripText(extText);
+                              setOcrEngineLabel(
+                                ocrRes.engine === 'gemini_vision_ocr'
+                                  ? 'Gemini Vision OCR'
+                                  : 'RapidOCR Offline'
+                              );
+                              const verRes = await api('/api/strip/verify', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  parentId: selectedParentId,
+                                  ocrText: extText,
+                                  blurScore: Number(qBlur),
+                                  glareFraction: Number(qGlare),
+                                  imageBase64: b64,
+                                }),
+                              });
+                              if (verRes.extractedText && !extText) {
+                                setStripText(verRes.extractedText);
+                              }
+                              setStripResult(verRes);
+                              speakText(verRes.spokenMessage, verRes.speechText);
+                              await refreshState();
+                            } catch (err) {
+                              setErrorMsg(err.message);
+                            } finally {
+                              setExtractingOcr(false);
+                            }
                           };
                           reader.readAsDataURL(file);
                         }}
@@ -1123,24 +1160,93 @@ export default function App() {
                       {uploadedPreview && <img className="strip-img" src={uploadedPreview} alt="Medicine strip preview" />}
                     </label>
 
-                    <div style={{ marginBottom: 12 }}>
-                      <label className="field-label">Printed Text on Strip</label>
-                      <textarea rows={2} value={stripText} onChange={(e) => setStripText(e.target.value)} required />
+                    {(uploadedPreview || stripText) && (
+                      <div className="slot-row" style={{ display: 'block', marginBottom: 14 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                          <span style={{ fontWeight: 600, fontSize: 13 }}>Auto-Extracted Label Details</span>
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            {ocrEngineLabel && <span className="badge badge-green" style={{ fontSize: 11 }}>{ocrEngineLabel}</span>}
+                            {uploadedPreview && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: '2px 8px', fontSize: 11.5 }}
+                                onClick={() => {
+                                  setUploadedImageBase64(null);
+                                  setUploadedPreview('');
+                                  setOcrEngineLabel('');
+                                  setStripText('');
+                                }}
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="small" style={{ wordBreak: 'break-word' }}>
+                          {extractingOcr ? 'Reading text from strip image...' : (stripText || 'No legible printed text found yet.')}
+                        </div>
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          Sharpness: <strong>{blurScore || 0}</strong> · Glare: <strong>{Math.round((Number(glareFraction) || 0) * 100)}%</strong>
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setShowManualStripTools((v) => !v)}
+                      >
+                        {showManualStripTools ? 'Hide Test Presets & Manual Edit' : '🛠️ Test Presets / Manual Edit'}
+                      </button>
                     </div>
 
-                    <div className="grid-2" style={{ gap: 12, marginBottom: 14 }}>
-                      <div>
-                        <label className="field-label">Image Sharpness ({blurScore})</label>
-                        <input type="number" value={blurScore} onChange={(e) => setBlurScore(e.target.value)} min="1" max="1000" />
+                    {showManualStripTools && (
+                      <div style={{ marginBottom: 14, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+                        <div className="chip-bar" style={{ marginBottom: 12 }}>
+                          {STRIP_PRESETS.map((p) => (
+                            <button
+                              key={p.label}
+                              type="button"
+                              className={`chip-btn ${stripText === p.text ? 'active' : ''}`}
+                              onClick={() => {
+                                setUploadedImageBase64(null);
+                                setUploadedPreview('');
+                                setOcrEngineLabel('Demo Preset');
+                                setStripText(p.text);
+                                setBlurScore(p.blur);
+                                setGlareFraction(p.glare);
+                              }}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div style={{ marginBottom: 10 }}>
+                          <label className="field-label">Manual Override Text</label>
+                          <textarea
+                            rows={2}
+                            value={stripText}
+                            onChange={(e) => setStripText(e.target.value)}
+                            placeholder="Optional: edit extracted text or type label text..."
+                          />
+                        </div>
+                        <div className="grid-2" style={{ gap: 12 }}>
+                          <div>
+                            <label className="field-label">Image Sharpness ({blurScore || 0})</label>
+                            <input type="number" value={blurScore} onChange={(e) => setBlurScore(e.target.value)} min="0" max="10000" step="0.1" />
+                          </div>
+                          <div>
+                            <label className="field-label">Glare Level ({Math.round((Number(glareFraction) || 0) * 100)}%)</label>
+                            <input type="number" step="0.001" value={glareFraction} onChange={(e) => setGlareFraction(e.target.value)} min="0" max="1" />
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <label className="field-label">Glare Level ({Math.round(glareFraction * 100)}%)</label>
-                        <input type="number" step="0.01" value={glareFraction} onChange={(e) => setGlareFraction(e.target.value)} min="0" max="1" />
-                      </div>
-                    </div>
+                    )}
 
-                    <button className="btn btn-primary" type="submit" style={{ width: '100%' }}>
-                      Check Strip &amp; Speak Result
+                    <button className="btn btn-primary" type="submit" style={{ width: '100%' }} disabled={extractingOcr}>
+                      {extractingOcr ? 'Reading Strip Photo...' : (uploadedImageBase64 ? 'Re-Verify Photo & Speak Result' : 'Check Strip & Speak Result')}
                     </button>
                   </form>
                 </section>

@@ -26,6 +26,7 @@ from app.api.schemas import (
     ScheduleCreateRequest,
     ServiceKeysUpdateRequest,
     SimulateCallRequest,
+    StripOcrRequest,
     StripVerifyRequest,
     TtsSynthesizeRequest,
     UtteranceRequest,
@@ -38,7 +39,7 @@ from app.api.schemas import (
 from app.config import AppConfig
 from app.db.database import reset_and_reseed_database
 from app.ml.keyword_spotter import get_kws_model_summary, spot_distress_keyword
-from app.ml.strip_ocr import search_drug_lexicon, verify_medicine_strip
+from app.ml.strip_ocr import extract_strip_text_from_base64, search_drug_lexicon, verify_medicine_strip
 from app.services.auth_service import (
     begin_webauthn_login,
     begin_webauthn_register,
@@ -455,9 +456,19 @@ def build_api_router(db: sqlite3.Connection, config: AppConfig, jobs_worker=None
         return json_response(200, recompute_parent_drift(db, ctx.params["parent_id"]))
 
     # --- U2 Strip OCR ---
+    @router.post("/api/strip/ocr")
+    def strip_ocr(ctx: RequestContext) -> ApiResponse:
+        req: StripOcrRequest = ctx.validate(StripOcrRequest)  # type: ignore[assignment]
+        effective = get_effective_config(db, config)
+        return json_response(
+            200,
+            extract_strip_text_from_base64(req.imageBase64, gemini_api_key=effective.gemini.secret),
+        )
+
     @router.post("/api/strip/verify")
     def strip_verify(ctx: RequestContext) -> ApiResponse:
         req: StripVerifyRequest = ctx.validate(StripVerifyRequest)  # type: ignore[assignment]
+        effective = get_effective_config(db, config)
         return json_response(
             200,
             verify_medicine_strip(
@@ -468,6 +479,7 @@ def build_api_router(db: sqlite3.Connection, config: AppConfig, jobs_worker=None
                 glare_fraction=req.glareFraction,
                 retakes=req.retakes,
                 image_base64=req.imageBase64,
+                gemini_api_key=effective.gemini.secret,
             ),
         )
 
