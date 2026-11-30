@@ -7,7 +7,7 @@ COPY frontend ./
 RUN npm run build
 
 # Stage 2: Python virtual environment + ML pipeline + API + built React UI
-FROM python:3.13-slim
+FROM python:3.12-slim
 WORKDIR /app
 
 RUN python -m venv /app/.venv
