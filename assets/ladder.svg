@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 0 1028 176" width="1028" height="176" role="img" aria-label="Animated distress escalation ladder">
+<style>text{font-family:Segoe UI,Calibri,Arial,sans-serif}.n{animation:lit 7s ease-in-out infinite;opacity:.45}
+@keyframes lit{0%,22%{opacity:1}28%,100%{opacity:.45}}
+.f{animation:d 1s linear infinite}@keyframes d{to{stroke-dashoffset:-12}}</style>
+<rect x="-14" width="1028" height="176" rx="16" fill="#F3F6FA"/>
+<g transform="translate(0,12)"><g class="n" style="animation-delay:0.0s"><rect x="0.0" y="40" width="170" height="90" rx="14" fill="#5B6B8C"/><text x="85.0" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Keyword heard</text><text x="85.0" y="106" text-anchor="middle" font-size="13" fill="#FDE7C4">DS-CNN, always on</text></g>
+<circle cx="85.0" cy="24" r="11" fill="#0B1730"/><text x="85.0" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">1</text>
+<line class="f" x1="176.0" y1="85" x2="201.5" y2="85" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<g class="n" style="animation-delay:1.4s"><rect x="207.5" y="40" width="170" height="90" rx="14" fill="#F29A1F"/><text x="292.5" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">“Haan ya na?”</text><text x="292.5" y="106" text-anchor="middle" font-size="13" fill="#FDE7C4">one-word check</text></g>
+<circle cx="292.5" cy="24" r="11" fill="#0B1730"/><text x="292.5" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">2</text>
+<line class="f" x1="383.5" y1="85" x2="409.0" y2="85" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<g class="n" style="animation-delay:2.8s"><rect x="415.0" y="40" width="170" height="90" rx="14" fill="#F29A1F"/><text x="500.0" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">WhatsApp note + call</text><text x="500.0" y="106" text-anchor="middle" font-size="13" fill="#FDE7C4">to the child</text></g>
+<circle cx="500.0" cy="24" r="11" fill="#0B1730"/><text x="500.0" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">3</text>
+<line class="f" x1="591.0" y1="85" x2="616.5" y2="85" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<g class="n" style="animation-delay:4.199999999999999s"><rect x="622.5" y="40" width="170" height="90" rx="14" fill="#E4572E"/><text x="707.5" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Backup contact</text><text x="707.5" y="106" text-anchor="middle" font-size="13" fill="#FDE7C4">if no response</text></g>
+<circle cx="707.5" cy="24" r="11" fill="#0B1730"/><text x="707.5" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">4</text>
+<line class="f" x1="798.5" y1="85" x2="824.0" y2="85" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<g class="n" style="animation-delay:5.6s"><rect x="830.0" y="40" width="170" height="90" rx="14" fill="#0B1730"/><text x="915.0" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Dial 112</text><text x="915.0" y="106" text-anchor="middle" font-size="13" fill="#FDE7C4">parent is told</text></g>
+<circle cx="915.0" cy="24" r="11" fill="#0B1730"/><text x="915.0" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">5</text>
+</g>
+<text x="500" y="166" text-anchor="middle" font-size="13" fill="#5B6B8C" font-style="italic">We never claim emergency services were called</text></svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 56" width="1000" height="56" role="img" aria-label="Rotating tagline">
+<style>.l{font-family:Segoe UI,Calibri,Arial,sans-serif;opacity:0;animation:cyc 12s infinite}
+@keyframes cyc{0%{opacity:0;transform:translateY(10px)}4%{opacity:1;transform:translateY(0)}22%{opacity:1;transform:translateY(0)}26%{opacity:0;transform:translateY(-10px)}100%{opacity:0}}
+.c{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}</style>
+<text class="l" x="500" y="34" text-anchor="middle" font-size="22" font-weight="700" fill="#0FA39A" style="animation-delay:0s">Hinglish-first  ·  warm “Aap”  ·  short sentences</text>
+<text class="l" x="500" y="34" text-anchor="middle" font-size="22" font-weight="700" fill="#0FA39A" style="animation-delay:3s">Deterministic medicine check  ·  zero AI pill guessing</text>
+<text class="l" x="500" y="34" text-anchor="middle" font-size="22" font-weight="700" fill="#0FA39A" style="animation-delay:6s">Confirm, then escalate  ·  always dial 112</text>
+<text class="l" x="500" y="34" text-anchor="middle" font-size="22" font-weight="700" fill="#0FA39A" style="animation-delay:9s">100% CPU  ·  any basic phone  ·  no new device</text>
+</svg>

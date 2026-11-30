@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 220" width="1000" height="220" role="img" aria-label="Voice pipeline: Twilio to VAD to ASR and keyword spotter to router to LLM to TTS">
+<style>.t{font-family:Segoe UI,Calibri,Arial,sans-serif}
+.flow{animation:dash 1s linear infinite}@keyframes dash{to{stroke-dashoffset:-12}}
+.glow{animation:g 1.8s ease-in-out infinite alternate}@keyframes g{from{opacity:.5}to{opacity:1}}</style>
+<rect width="1000" height="220" rx="16" fill="#F3F6FA"/>
+<text class="t" x="30" y="40" font-size="14" font-weight="700" letter-spacing="3" fill="#F29A1F">SUB-2.5 s CONVERSATIONAL LOOP (TARGET)</text>
+<rect x="30.0" y="70" width="132" height="86" rx="12" fill="#1B2B4B"/><text class="t" x="96.0" y="108" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Twilio call</text><text class="t" x="96.0" y="132" text-anchor="middle" font-size="12" fill="#BFE9E5">8 kHz µ-law</text>
+<line class="flow" x1="166.0" y1="113" x2="187.6" y2="113" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<rect x="191.6" y="70" width="132" height="86" rx="12" fill="#1B2B4B"/><text class="t" x="257.6" y="108" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Silero VAD</text><text class="t" x="257.6" y="132" text-anchor="middle" font-size="12" fill="#BFE9E5">16 kHz endpointing</text>
+<line class="flow" x1="327.6" y1="113" x2="349.2" y2="113" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<rect x="353.2" y="70" width="132" height="86" rx="12" fill="#0FA39A"/><text class="t" x="419.2" y="108" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Saaras v4 ASR</text><text class="t" x="419.2" y="132" text-anchor="middle" font-size="12" fill="#BFE9E5">+ DS-CNN keywords</text>
+<line class="flow" x1="489.2" y1="113" x2="510.8" y2="113" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<rect x="514.8" y="70" width="132" height="86" rx="12" fill="#1B2B4B"/><text class="t" x="580.8" y="108" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Router</text><text class="t" x="580.8" y="132" text-anchor="middle" font-size="12" fill="#BFE9E5">style contract</text>
+<line class="flow" x1="650.8" y1="113" x2="672.4" y2="113" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<rect x="676.4" y="70" width="132" height="86" rx="12" fill="#1B2B4B"/><text class="t" x="742.4" y="108" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Sarvam-105B</text><text class="t" x="742.4" y="132" text-anchor="middle" font-size="12" fill="#BFE9E5">1–2 short lines</text>
+<line class="flow" x1="812.4" y1="113" x2="834.0" y2="113" stroke="#F29A1F" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+<rect x="838.0" y="70" width="132" height="86" rx="12" fill="#F29A1F"/><text class="t" x="904.0" y="108" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Bulbul v4 TTS</text><text class="t" x="904.0" y="132" text-anchor="middle" font-size="12" fill="#BFE9E5">reply audio</text>
+<text class="t glow" x="500" y="188" text-anchor="middle" font-size="14" fill="#E4572E" font-weight="700">Keyword hit → pause reply → “haan ya na?” → escalate (target ≤ 1 s to confirm)</text>
+</svg>
